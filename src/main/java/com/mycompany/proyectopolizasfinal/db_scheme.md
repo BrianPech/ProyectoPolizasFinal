@@ -57,14 +57,29 @@ Table marca {
 }
 
 // --------------------------------------------------------
-// 3. VEHÍCULOS (Desacoplado de cliente; FK a marca)
+// 2b. MODELOS (Catálogo por marca; elimina vehiculo → modelo → marca)
+// --------------------------------------------------------
+Table modelo {
+  id_modelo int [pk, increment]
+  id_marca int [not null]
+  nombre varchar(50) [not null, note: 'Versa, Corolla, Silverado, etc.']
+  activo boolean [default: true, not null]
+
+  indexes {
+    (id_marca, nombre) [unique]
+  }
+
+  Note: 'Catálogo de modelos por marca'
+}
+
+// --------------------------------------------------------
+// 3. VEHÍCULOS (Desacoplado de cliente; FK a modelo)
 // --------------------------------------------------------
 Table vehiculo {
   id_vehiculo int [pk, increment]
-  id_marca int [not null]
+  id_modelo int [not null]
   placas varchar(10) [unique, not null]
   numero_serie_vin varchar(17) [unique, not null]
-  modelo varchar(50) [not null]
   anio int [not null]
   color varchar(30) [not null]
   uso varchar(30) [not null, note: 'Particular o Comercial']
@@ -246,7 +261,8 @@ Table reporte {
 // ========================================================
 
 // Marca -> Vehículo
-Ref: vehiculo.id_marca > marca.id_marca [delete: restrict]
+Ref: modelo.id_marca > marca.id_marca [delete: cascade]
+Ref: vehiculo.id_modelo > modelo.id_modelo [delete: restrict]
 
 // Póliza y sus nexos
 Ref: poliza.id_tipo_poliza > tipo_poliza.id_tipo_poliza [delete: restrict]

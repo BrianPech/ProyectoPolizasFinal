@@ -68,12 +68,25 @@ CREATE TABLE marca (
   UNIQUE KEY uq_marca_nombre (nombre_marca)
 ) ENGINE=InnoDB COMMENT='Catálogo de marcas automotrices';
 
+CREATE TABLE modelo (
+  id_modelo INT         NOT NULL AUTO_INCREMENT,
+  id_marca  INT         NOT NULL,
+  nombre    VARCHAR(50) NOT NULL COMMENT 'Versa, Corolla, Silverado, etc.',
+  activo    BOOLEAN     NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (id_modelo),
+  -- El mismo nombre de modelo no se repite dentro de una marca
+  UNIQUE KEY uq_modelo_marca_nombre (id_marca, nombre),
+  -- CASCADE: al borrar una marca se borran sus modelos; si algún modelo
+  -- tiene vehículos, fk_vehiculo_modelo (RESTRICT) impide todo el borrado.
+  CONSTRAINT fk_modelo_marca FOREIGN KEY (id_marca)
+    REFERENCES marca (id_marca) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB COMMENT='Catálogo de modelos por marca (elimina vehiculo → modelo → marca)';
+
 CREATE TABLE vehiculo (
   id_vehiculo      INT         NOT NULL AUTO_INCREMENT,
-  id_marca         INT         NOT NULL,
+  id_modelo        INT         NOT NULL,
   placas           VARCHAR(10) NOT NULL,
   numero_serie_vin VARCHAR(17) NOT NULL,
-  modelo           VARCHAR(50) NOT NULL,
   anio             INT         NOT NULL,
   color            VARCHAR(30) NOT NULL,
   uso              ENUM('Particular','Comercial') NOT NULL,
@@ -83,8 +96,8 @@ CREATE TABLE vehiculo (
   UNIQUE KEY uq_vehiculo_vin (numero_serie_vin),
   CONSTRAINT chk_vehiculo_vin  CHECK (CHAR_LENGTH(numero_serie_vin) BETWEEN 10 AND 17),
   CONSTRAINT chk_vehiculo_anio CHECK (anio BETWEEN 1900 AND 2100),
-  CONSTRAINT fk_vehiculo_marca FOREIGN KEY (id_marca)
-    REFERENCES marca (id_marca) ON DELETE RESTRICT ON UPDATE CASCADE
+  CONSTRAINT fk_vehiculo_modelo FOREIGN KEY (id_modelo)
+    REFERENCES modelo (id_modelo) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB COMMENT='Activos vehiculares independientes';
 
 CREATE TABLE compania_aseguradora (
@@ -297,3 +310,39 @@ INSERT INTO marca (nombre_marca, pais_origen) VALUES
   ('Volkswagen', 'Alemania'),
   ('Kia',        'Corea del Sur'),
   ('Hyundai',    'Corea del Sur');
+
+-- Modelos iniciales: se busca la marca por nombre para no depender de los id.
+INSERT INTO modelo (id_marca, nombre)
+SELECT m.id_marca, x.nombre
+FROM (
+            SELECT 'Nissan' AS marca, 'Versa' AS nombre
+  UNION ALL SELECT 'Nissan',     'Sentra'
+  UNION ALL SELECT 'Nissan',     'March'
+  UNION ALL SELECT 'Nissan',     'NP300'
+  UNION ALL SELECT 'Toyota',     'Corolla'
+  UNION ALL SELECT 'Toyota',     'Hilux'
+  UNION ALL SELECT 'Toyota',     'RAV4'
+  UNION ALL SELECT 'Honda',      'Civic'
+  UNION ALL SELECT 'Honda',      'CR-V'
+  UNION ALL SELECT 'Mazda',      'Mazda 3'
+  UNION ALL SELECT 'Mazda',      'CX-5'
+  UNION ALL SELECT 'Ford',       'Ranger'
+  UNION ALL SELECT 'Ford',       'Lobo'
+  UNION ALL SELECT 'Chevrolet',  'Aveo'
+  UNION ALL SELECT 'Chevrolet',  'Silverado'
+  UNION ALL SELECT 'Volkswagen', 'Jetta'
+  UNION ALL SELECT 'Volkswagen', 'Vento'
+  UNION ALL SELECT 'Kia',        'Rio'
+  UNION ALL SELECT 'Kia',        'Sportage'
+  UNION ALL SELECT 'Hyundai',    'Grand i10'
+  UNION ALL SELECT 'Hyundai',    'Tucson'
+) AS x
+JOIN marca m ON m.nombre_marca = x.marca;
+
+-- Vista de apoyo: vehículo con su modelo y su marca (para consultas e informes).
+CREATE OR REPLACE VIEW v_vehiculo AS
+SELECT v.id_vehiculo, v.id_modelo, mo.id_marca, ma.nombre_marca, mo.nombre AS modelo,
+       v.placas, v.numero_serie_vin, v.anio, v.color, v.uso, v.activo
+FROM vehiculo v
+JOIN modelo mo ON mo.id_modelo = v.id_modelo
+JOIN marca  ma ON ma.id_marca  = mo.id_marca;

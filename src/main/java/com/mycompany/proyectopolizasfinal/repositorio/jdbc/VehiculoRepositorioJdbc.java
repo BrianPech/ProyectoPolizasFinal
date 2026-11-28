@@ -9,18 +9,21 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Tablas {@code vehiculo} + {@code marca}. La póliza vigente y su estatus se calculan
- * a partir de la póliza más reciente no cancelada del vehículo.
+ * Tablas {@code vehiculo} + {@code modelo} + {@code marca}. El vehículo solo guarda
+ * {@code id_modelo}; la marca se obtiene a través del modelo (3FN: se eliminó la
+ * dependencia transitiva vehiculo → modelo → marca). La póliza vigente y su estatus se
+ * calculan a partir de la póliza más reciente no cancelada del vehículo.
  */
 public class VehiculoRepositorioJdbc extends BaseRepositorioJdbc implements RepositorioCrud<Vehiculo> {
 
     private static final String SELECT_BASE = """
-            SELECT v.*, m.nombre_marca,
+            SELECT v.*, mo.nombre AS modelo, m.nombre_marca,
                    p.numero_poliza, p.estado AS estado_poliza,
                    a.nombre AS aseguradora,
                    TRIM(CONCAT(c.nombre, ' ', COALESCE(c.apellidos, ''))) AS cliente
             FROM vehiculo v
-            JOIN marca m ON m.id_marca = v.id_marca
+            JOIN modelo mo ON mo.id_modelo = v.id_modelo
+            JOIN marca m ON m.id_marca = mo.id_marca
             LEFT JOIN poliza p ON p.id_poliza = (
                 SELECT p2.id_poliza FROM poliza p2
                 WHERE p2.id_vehiculo = v.id_vehiculo AND p2.estado <> 'Cancelada'
@@ -46,21 +49,21 @@ public class VehiculoRepositorioJdbc extends BaseRepositorioJdbc implements Repo
     @Override
     public Vehiculo guardar(Vehiculo v) {
         int id = ejecutarInsertConId("""
-                INSERT INTO vehiculo (id_marca, placas, numero_serie_vin, modelo, anio, color, uso, activo)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO vehiculo (id_modelo, placas, numero_serie_vin, anio, color, uso, activo)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                idMarca(v.marca()), v.placas(), v.vin(), v.modelo(), v.anio(), v.color(), uso(v), activo(v));
+                idModelo(v.marca(), v.modelo()), v.placas(), v.vin(), v.anio(), v.color(), uso(v), activo(v));
         return buscarPorId(id).orElse(v.conId(id));
     }
 
     @Override
     public Vehiculo actualizar(Vehiculo v) {
         int filas = ejecutarUpdate("""
-                UPDATE vehiculo SET id_marca = ?, placas = ?, numero_serie_vin = ?, modelo = ?, anio = ?,
+                UPDATE vehiculo SET id_modelo = ?, placas = ?, numero_serie_vin = ?, anio = ?,
                                     color = ?, uso = ?, activo = ?
                 WHERE id_vehiculo = ?
                 """,
-                idMarca(v.marca()), v.placas(), v.vin(), v.modelo(), v.anio(), v.color(), uso(v), activo(v),
+                idModelo(v.marca(), v.modelo()), v.placas(), v.vin(), v.anio(), v.color(), uso(v), activo(v),
                 v.id());
         if (filas == 0) {
             throw new PersistenciaException("No se encontró el vehículo con id=" + v.id());
@@ -71,6 +74,22 @@ public class VehiculoRepositorioJdbc extends BaseRepositorioJdbc implements Repo
     @Override
     public void eliminar(int id) {
         ejecutarUpdate("DELETE FROM vehiculo WHERE id_vehiculo = ?", id);
+    }
+
+    /**
+     * Resuelve la llave foránea {@code id_modelo}: busca el modelo dentro de su marca y, si
+     * no existe en el catálogo, lo da de alta (igual que con la marca). La combinación
+     * (id_marca, nombre) es única en la tabla modelo.
+     */
+    private int idModelo(String nombreMarca, String nombreModelo) {
+        if (nombreModelo == null || nombreModelo.isBlank()) {
+            throw new PersistenciaException("Escribe el modelo del vehículo.");
+        }
+        int idMarca = idMarca(nombreMarca);
+        String nombre = nombreModelo.trim();
+        return consultarEntero("SELECT id_modelo FROM modelo WHERE id_marca = ? AND nombre = ?", idMarca, nombre)
+                .orElseGet(() -> ejecutarInsertConId(
+                        "INSERT INTO modelo (id_marca, nombre) VALUES (?, ?)", idMarca, nombre));
     }
 
     /** Busca la marca por nombre; si no existe en el catálogo la da de alta. */

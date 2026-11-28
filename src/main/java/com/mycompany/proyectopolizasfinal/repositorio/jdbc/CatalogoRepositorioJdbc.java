@@ -142,7 +142,9 @@ public class CatalogoRepositorioJdbc extends BaseRepositorioJdbc implements Repo
             FROM cobertura c
             """;
     private static final String SQL_MARCA = """
-            SELECT m.*, (SELECT COUNT(*) FROM vehiculo v WHERE v.id_marca = m.id_marca) AS usos
+            SELECT m.*, (SELECT COUNT(*) FROM vehiculo v
+                         JOIN modelo mo ON mo.id_modelo = v.id_modelo
+                         WHERE mo.id_marca = m.id_marca) AS usos
             FROM marca m
             """;
 

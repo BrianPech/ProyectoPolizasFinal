@@ -33,7 +33,7 @@ public class ModalVehiculo extends ModalFormularioBase {
         super(owner,
                 existente == null ? "Nuevo Vehículo" : "Editar Vehículo",
                 existente == null ? "Registrar vehículo" : "Editar vehículo",
-                "Tabla vehiculo (id_marca, placas, VIN, modelo, año, color, uso)",
+                "Tabla vehiculo (id_modelo, placas, VIN, año, color, uso)",
                 "car.svg",
                 550,
                 510);

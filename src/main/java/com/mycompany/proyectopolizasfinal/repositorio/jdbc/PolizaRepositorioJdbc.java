@@ -28,14 +28,15 @@ public class PolizaRepositorioJdbc extends BaseRepositorioJdbc implements Reposi
     private static final String SELECT_BASE = """
             SELECT p.*,
                    TRIM(CONCAT(c.nombre, ' ', COALESCE(c.apellidos, ''))) AS cliente,
-                   CONCAT(m.nombre_marca, ' ', v.modelo, ' · ', v.placas) AS vehiculo,
+                   CONCAT(m.nombre_marca, ' ', mo.nombre, ' · ', v.placas) AS vehiculo,
                    a.nombre AS aseguradora,
                    t.nombre_tipo AS tipo,
                    cp.id_cancelacion, cp.motivo, cp.devolucion_prima
             FROM poliza p
             JOIN cliente c ON c.id_cliente = p.id_cliente
             JOIN vehiculo v ON v.id_vehiculo = p.id_vehiculo
-            JOIN marca m ON m.id_marca = v.id_marca
+            JOIN modelo mo ON mo.id_modelo = v.id_modelo
+            JOIN marca m ON m.id_marca = mo.id_marca
             JOIN compania_aseguradora a ON a.id_aseguradora = p.id_aseguradora
             JOIN tipo_poliza t ON t.id_tipo_poliza = p.id_tipo_poliza
             LEFT JOIN cancelacion_poliza cp ON cp.id_poliza = p.id_poliza
