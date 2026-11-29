@@ -150,6 +150,7 @@ CREATE TABLE poliza (
   estado             ENUM('Activa','Por Vencer','Vencida','Cancelada') NOT NULL DEFAULT 'Activa',
   PRIMARY KEY (id_poliza),
   UNIQUE KEY uq_poliza_numero (numero_poliza),
+  UNIQUE KEY uq_poliza_anterior (id_poliza_anterior) COMMENT 'Una póliza se renueva como máximo una vez',
   KEY idx_poliza_vencimiento (fecha_vencimiento),
   KEY idx_poliza_estado (estado),
   CONSTRAINT chk_poliza_fechas CHECK (fecha_vencimiento > fecha_inicio),
