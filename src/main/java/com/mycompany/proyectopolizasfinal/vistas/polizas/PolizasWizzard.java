@@ -2,6 +2,7 @@ package com.mycompany.proyectopolizasfinal.vistas.polizas;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.mycompany.proyectopolizasfinal.componentes.JDateInput;
+import com.mycompany.proyectopolizasfinal.modelo.CoberturaContratada;
 import com.mycompany.proyectopolizasfinal.modelo.Poliza;
 import com.mycompany.proyectopolizasfinal.util.EstiloUI;
 import com.mycompany.proyectopolizasfinal.util.Formatos;
@@ -73,6 +74,7 @@ public class PolizasWizzard extends JDialog {
     // Paso 2
     private final JComboBox<String> cmbAseguradora = crearCombo(new String[]{"GNP", "Qualitas", "AXA", "Mapfre"});
     private final JComboBox<String> cmbPaquete = crearCombo(new String[]{"Amplia", "Limitada", "RC Básica"});
+    private final JTextField txtSumaAsegurada = crearCampo("Valor comercial del vehículo, ej. 350000");
     private final JCheckBox chkDanos = new JCheckBox("Daños materiales", true);
     private final JCheckBox chkRobo = new JCheckBox("Robo total", true);
     private final JCheckBox chkRc = new JCheckBox("Responsabilidad civil", true);
@@ -257,8 +259,9 @@ public class PolizasWizzard extends JDialog {
         GridBagConstraints gbc = crearGbc();
         agregarFila(p, gbc, 0, "Aseguradora", cmbAseguradora, 0.36, 10);
         agregarFila(p, gbc, 1, "Paquete de cobertura", cmbPaquete, 0.36, 10);
+        agregarFila(p, gbc, 2, "Suma asegurada vehículo *", txtSumaAsegurada, 0.36, 10);
 
-        gbc.gridy = 2;
+        gbc.gridy = 3;
         gbc.gridx = 0;
         gbc.gridwidth = 2;
         gbc.insets = new Insets(10, 0, 6, 0);
@@ -275,10 +278,10 @@ public class PolizasWizzard extends JDialog {
             gridCob.add(chk);
         }
 
-        gbc.gridy = 3;
+        gbc.gridy = 4;
         gbc.insets = new Insets(0, 0, 0, 0);
         p.add(gridCob, gbc);
-        agregarRellenoVertical(p, gbc, 4);
+        agregarRellenoVertical(p, gbc, 5);
         return p;
     }
 
@@ -404,6 +407,11 @@ public class PolizasWizzard extends JDialog {
             if (!chkDanos.isSelected() && !chkRobo.isSelected() && !chkRc.isSelected() && !chkGastos.isSelected()) {
                 return mostrarError("Selecciona al menos una cobertura para la póliza.", null);
             }
+            if ((chkDanos.isSelected() || chkRobo.isSelected())
+                    && Formatos.parsearMontoCaptura(txtSumaAsegurada.getText()) <= 0) {
+                return mostrarError("Ingresa la suma asegurada del vehículo (Daños materiales y Robo total la usan).",
+                        txtSumaAsegurada);
+            }
         } else if (pasoActual == 2) {
             if (!dateInicio.isValidDate() || dateInicio.getDate() == null) {
                 dateInicio.setError(true);
@@ -430,7 +438,7 @@ public class PolizasWizzard extends JDialog {
         lblError.setText(" ");
         dateInicio.setError(false);
         dateVigencia.setError(false);
-        for (JTextField f : new JTextField[]{txtNumero, txtCliente, txtVehiculo, txtPrima}) {
+        for (JTextField f : new JTextField[]{txtNumero, txtCliente, txtVehiculo, txtSumaAsegurada, txtPrima}) {
             f.putClientProperty(FlatClientProperties.OUTLINE, null);
         }
     }
@@ -471,20 +479,30 @@ public class PolizasWizzard extends JDialog {
                 (String) cmbEstado.getSelectedItem(),
                 true,
                 false,
-                false
+                false,
+                dateInicio.getDate(),
+                coberturasSeleccionadas()
         );
     }
 
+    /** Coberturas marcadas en el paso 2, con sus condiciones estándar (se guardan en poliza_cobertura). */
+    private List<CoberturaContratada> coberturasSeleccionadas() {
+        double valorVehiculo = Math.max(0, Formatos.parsearMontoCaptura(txtSumaAsegurada.getText()));
+        List<CoberturaContratada> lista = new ArrayList<>();
+        if (chkDanos.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.DANOS, valorVehiculo));
+        if (chkRobo.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.ROBO, valorVehiculo));
+        if (chkRc.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.RC, valorVehiculo));
+        if (chkGastos.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.GASTOS, valorVehiculo));
+        return lista;
+    }
+
+    /**
+     * La periodicidad es la forma de pago, no la duración de la póliza: al cambiarla, la
+     * vigencia propuesta sigue siendo de un año y lo que cambia es el número de cuotas.
+     */
     private void actualizarVigenciaPorPeriodicidad() {
         LocalDate base = dateInicio.getDate() != null ? dateInicio.getDate() : LocalDate.now();
-        String p = (String) cmbPeriodicidad.getSelectedItem();
-        int meses = switch (p) {
-            case "Semestral" -> 6;
-            case "Trimestral" -> 3;
-            case "Mensual" -> 1;
-            default -> 12;
-        };
-        dateVigencia.setDate(base.plusMonths(meses));
+        dateVigencia.setDate(base.plusYears(1));
     }
 
     private String resumenCoberturas() {
@@ -493,7 +511,11 @@ public class PolizasWizzard extends JDialog {
         if (chkRobo.isSelected()) lista.add("Robo");
         if (chkRc.isSelected()) lista.add("RC");
         if (chkGastos.isSelected()) lista.add("Gastos Méd.");
-        return String.join(", ", lista);
+        String texto = String.join(", ", lista);
+        if (chkDanos.isSelected() || chkRobo.isSelected()) {
+            texto += " · Suma " + Formatos.formatearMoneda(Formatos.parsearMontoCaptura(txtSumaAsegurada.getText()));
+        }
+        return texto;
     }
 
     private static boolean estaVacio(JTextField field) {

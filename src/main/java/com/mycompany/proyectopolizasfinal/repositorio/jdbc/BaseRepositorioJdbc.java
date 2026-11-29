@@ -88,6 +88,57 @@ public abstract class BaseRepositorioJdbc {
         }
     }
 
+    // ------------------------------------------------------------------ transacciones
+
+    /** Operación que usa una sola conexión dentro de una transacción. */
+    @FunctionalInterface
+    protected interface OperacionTx<T> {
+        T ejecutar(Connection con) throws SQLException;
+    }
+
+    /**
+     * Ejecuta varias sentencias como una unidad: si alguna falla se hace ROLLBACK y no queda
+     * nada a medias (por ejemplo, una póliza sin coberturas ni cuotas).
+     */
+    protected final <T> T enTransaccion(OperacionTx<T> operacion) {
+        try (Connection con = conexionBD.abrirConexion()) {
+            boolean autoCommit = con.getAutoCommit();
+            con.setAutoCommit(false);
+            try {
+                T resultado = operacion.ejecutar(con);
+                con.commit();
+                return resultado;
+            } catch (SQLException | RuntimeException ex) {
+                con.rollback();
+                throw ex;
+            } finally {
+                con.setAutoCommit(autoCommit);
+            }
+        } catch (SQLException ex) {
+            throw new PersistenciaException("Error al guardar en BD (no se guardó ningún cambio): " + ex.getMessage(), ex);
+        }
+    }
+
+    /** INSERT dentro de una transacción; devuelve la llave generada. */
+    protected static int ejecutarInsertConIdTx(Connection con, String sql, Object... params) throws SQLException {
+        try (PreparedStatement ps = preparar(con, sql, true, params)) {
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    return keys.getInt(1);
+                }
+            }
+            throw new SQLException("El INSERT no devolvió llave generada.");
+        }
+    }
+
+    /** INSERT/UPDATE/DELETE dentro de una transacción; devuelve las filas afectadas. */
+    protected static int ejecutarUpdateTx(Connection con, String sql, Object... params) throws SQLException {
+        try (PreparedStatement ps = preparar(con, sql, false, params)) {
+            return ps.executeUpdate();
+        }
+    }
+
     private static PreparedStatement preparar(Connection con, String sql, boolean generatedKeys, Object... params)
             throws SQLException {
         PreparedStatement ps = generatedKeys

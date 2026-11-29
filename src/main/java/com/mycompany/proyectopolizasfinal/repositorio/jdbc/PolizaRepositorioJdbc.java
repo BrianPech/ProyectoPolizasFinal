@@ -1,19 +1,31 @@
 package com.mycompany.proyectopolizasfinal.repositorio.jdbc;
 
+import com.mycompany.proyectopolizasfinal.modelo.CoberturaContratada;
 import com.mycompany.proyectopolizasfinal.modelo.Poliza;
 import com.mycompany.proyectopolizasfinal.repositorio.ContextoSesion;
 import com.mycompany.proyectopolizasfinal.repositorio.PersistenciaException;
 import com.mycompany.proyectopolizasfinal.repositorio.RepositorioCrud;
 import com.mycompany.proyectopolizasfinal.util.Formatos;
+import com.mycompany.proyectopolizasfinal.util.PlanCuotas;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
- * Tabla {@code poliza} (con sus llaves a cliente, vehículo, aseguradora, tipo y agente)
- * y su trámite de cancelación en {@code cancelacion_poliza}.
+ * Tabla {@code poliza} (con sus llaves a cliente, vehículo, aseguradora, tipo y agente),
+ * sus coberturas en {@code poliza_cobertura}, sus cuotas en {@code pago} y su trámite de
+ * cancelación en {@code cancelacion_poliza}.
+ * <p>
+ * Al emitir, la póliza, sus coberturas y sus cuotas se guardan en una sola transacción:
+ * o se guarda todo o no se guarda nada (DER: incluye 1 : 1..* y genera cuotas 1 : 1..*).
  * <p>
  * El asistente de pólizas captura cliente y vehículo como texto, así que aquí se resuelven:
  * <ul>
@@ -42,18 +54,37 @@ public class PolizaRepositorioJdbc extends BaseRepositorioJdbc implements Reposi
             LEFT JOIN cancelacion_poliza cp ON cp.id_poliza = p.id_poliza
             """;
 
+    private static final String SELECT_COBERTURAS = """
+            SELECT pc.id_poliza, c.nombre, pc.suma_asegurada, pc.deducible, pc.prima_cobertura
+            FROM poliza_cobertura pc
+            JOIN cobertura c ON c.id_cobertura = pc.id_cobertura
+            """;
+
     public PolizaRepositorioJdbc(ConexionBD conexionBD) {
         super(conexionBD);
     }
 
     @Override
     public List<Poliza> listar() {
-        return consultarLista(SELECT_BASE + " ORDER BY p.id_poliza DESC", this::mapear);
+        List<Poliza> polizas = consultarLista(SELECT_BASE + " ORDER BY p.id_poliza DESC", this::mapear);
+        Map<Integer, List<CoberturaContratada>> coberturas = consultarLista(
+                SELECT_COBERTURAS + " ORDER BY pc.id_poliza, pc.id_poliza_cobertura", this::mapearCobertura)
+                .stream()
+                .collect(Collectors.groupingBy(Map.Entry::getKey, LinkedHashMap::new,
+                        Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
+        List<Poliza> resultado = new ArrayList<>(polizas.size());
+        for (Poliza p : polizas) {
+            resultado.add(p.conCoberturas(coberturas.getOrDefault(p.id(), List.of())));
+        }
+        return resultado;
     }
 
     @Override
     public Optional<Poliza> buscarPorId(int id) {
-        return consultarUno(SELECT_BASE + " WHERE p.id_poliza = ?", this::mapear, id);
+        return consultarUno(SELECT_BASE + " WHERE p.id_poliza = ?", this::mapear, id)
+                .map(p -> p.conCoberturas(consultarLista(
+                        SELECT_COBERTURAS + " WHERE pc.id_poliza = ? ORDER BY pc.id_poliza_cobertura",
+                        this::mapearCobertura, id).stream().map(Map.Entry::getValue).toList()));
     }
 
     @Override
@@ -77,17 +108,54 @@ public class PolizaRepositorioJdbc extends BaseRepositorioJdbc implements Reposi
         if (vencimiento == null) {
             throw new PersistenciaException("Fecha de vencimiento inválida: " + p.vigencia());
         }
-        // El asistente no envía la fecha de inicio: se calcula igual que él la propone por periodicidad.
-        LocalDate inicio = vencimiento.minusMonths(mesesDe(periodicidad));
+        // El asistente envía la fecha de inicio; si no llega, se asume una vigencia de un año.
+        LocalDate inicio = p.fechaInicio() != null ? p.fechaInicio() : vencimiento.minusYears(1);
 
-        int id = ejecutarInsertConId("""
-                INSERT INTO poliza (numero_poliza, id_tipo_poliza, id_cliente, id_vehiculo, id_aseguradora,
-                                    id_usuario, periodicidad_pago, fecha_emision, fecha_inicio,
-                                    fecha_vencimiento, prima_total, estado)
-                VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, ?, ?, ?, ?)
-                """,
-                p.numero(), idTipo, idCliente, idVehiculo, idAseguradora, idAgente, periodicidad,
-                inicio, vencimiento, Formatos.parsearMonto(p.prima()), estado(p.estado()));
+        // Coberturas: toda póliza incluye al menos una (DER: incluye 1 : 1..*).
+        List<CoberturaContratada> coberturas = p.coberturas();
+        if (coberturas.isEmpty()) {
+            throw new PersistenciaException("Selecciona al menos una cobertura para la póliza.");
+        }
+        List<Integer> idsCobertura = new ArrayList<>(coberturas.size());
+        for (CoberturaContratada c : coberturas) {
+            idsCobertura.add(requerirId(
+                    "La cobertura '" + c.nombre() + "' no existe en el catálogo. Regístrala en Catálogos.",
+                    "SELECT id_cobertura FROM cobertura WHERE nombre = ?", c.nombre()));
+        }
+
+        // Cuotas: según la vigencia y la periodicidad (DER: genera cuotas 1 : 1..*).
+        BigDecimal prima = BigDecimal.valueOf(Formatos.parsearMonto(p.prima())).setScale(2, RoundingMode.HALF_UP);
+        List<PlanCuotas.Cuota> cuotas;
+        try {
+            cuotas = PlanCuotas.generar(inicio, vencimiento, periodicidad, prima);
+        } catch (IllegalArgumentException ex) {
+            throw new PersistenciaException(ex.getMessage(), ex);
+        }
+
+        int id = enTransaccion(con -> {
+            int idPoliza = ejecutarInsertConIdTx(con, """
+                    INSERT INTO poliza (numero_poliza, id_tipo_poliza, id_cliente, id_vehiculo, id_aseguradora,
+                                        id_usuario, periodicidad_pago, fecha_emision, fecha_inicio,
+                                        fecha_vencimiento, prima_total, estado)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, ?, ?, ?, ?)
+                    """,
+                    p.numero(), idTipo, idCliente, idVehiculo, idAseguradora, idAgente, periodicidad,
+                    inicio, vencimiento, prima, estado(p.estado()));
+            for (int i = 0; i < coberturas.size(); i++) {
+                CoberturaContratada c = coberturas.get(i);
+                ejecutarUpdateTx(con, """
+                        INSERT INTO poliza_cobertura (id_poliza, id_cobertura, suma_asegurada, deducible, prima_cobertura)
+                        VALUES (?, ?, ?, ?, ?)
+                        """, idPoliza, idsCobertura.get(i), c.sumaAsegurada(), c.deducible(), c.prima());
+            }
+            for (PlanCuotas.Cuota q : cuotas) {
+                ejecutarUpdateTx(con, """
+                        INSERT INTO pago (id_poliza, numero_cuota, monto, fecha_vencimiento_cuota, estado)
+                        VALUES (?, ?, ?, ?, 'Pendiente')
+                        """, idPoliza, q.numero(), q.monto(), q.fechaLimite());
+            }
+            return idPoliza;
+        });
         return buscarPorId(id).orElse(p.conId(id));
     }
 
@@ -169,15 +237,6 @@ public class PolizaRepositorioJdbc extends BaseRepositorioJdbc implements Reposi
         return "Contado";
     }
 
-    private static int mesesDe(String periodicidad) {
-        return switch (periodicidad) {
-            case "Semestral" -> 6;
-            case "Trimestral" -> 3;
-            case "Mensual" -> 1;
-            default -> 12;
-        };
-    }
-
     private static String estado(String estado) {
         if (estado != null) {
             for (String e : new String[]{"Activa", "Por Vencer", "Vencida", "Cancelada"}) {
@@ -187,6 +246,14 @@ public class PolizaRepositorioJdbc extends BaseRepositorioJdbc implements Reposi
             }
         }
         return "Activa";
+    }
+
+    private Map.Entry<Integer, CoberturaContratada> mapearCobertura(ResultSet rs) throws SQLException {
+        return Map.entry(rs.getInt("id_poliza"), new CoberturaContratada(
+                rs.getString("nombre"),
+                rs.getDouble("suma_asegurada"),
+                rs.getDouble("deducible"),
+                rs.getDouble("prima_cobertura")));
     }
 
     private Poliza mapear(ResultSet rs) throws SQLException {
