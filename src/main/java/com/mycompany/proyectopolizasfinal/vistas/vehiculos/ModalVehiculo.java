@@ -96,8 +96,8 @@ public class ModalVehiculo extends ModalFormularioBase {
             return mostrarError("Ingresa placas válidas (1 a 10 caracteres).", txtPlacas);
         }
         String vin = txtVin.getText().trim().toUpperCase();
-        if (vin.length() < 10 || vin.length() > 17) {
-            return mostrarError("Ingresa un VIN válido (10 a 17 caracteres).", txtVin);
+        if (!vin.matches("[A-HJ-NPR-Z0-9]{17}")) {
+            return mostrarError("El VIN debe tener exactamente 17 caracteres (letras y números, sin I, O ni Q).", txtVin);
         }
         String color = txtColor.getText().trim();
         if (color.isEmpty() || color.length() > 30) {

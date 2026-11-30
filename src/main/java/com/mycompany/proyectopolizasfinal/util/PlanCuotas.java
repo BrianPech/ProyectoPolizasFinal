@@ -20,6 +20,9 @@ public final class PlanCuotas {
     public record Cuota(int numero, BigDecimal monto, LocalDate fechaLimite) {
     }
 
+    /** pago.numero_cuota es TINYINT UNSIGNED: admite hasta 255 cuotas por póliza. */
+    public static final int MAX_CUOTAS = 255;
+
     private PlanCuotas() {
     }
 
@@ -53,6 +56,9 @@ public final class PlanCuotas {
             numCuotas = (int) Math.max(1, (meses + intervalo - 1) / intervalo);
         }
 
+        if (numCuotas > MAX_CUOTAS) {
+            throw new IllegalArgumentException("La vigencia genera " + numCuotas + " cuotas; el máximo es " + MAX_CUOTAS + ".");
+        }
         long centavos = primaTotal.setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact();
         long base = centavos / numCuotas;
         long resto = centavos % numCuotas;

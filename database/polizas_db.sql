@@ -48,12 +48,19 @@ CREATE TABLE cliente (
   rfc            VARCHAR(13)  NOT NULL,
   telefono       VARCHAR(20)  NOT NULL,
   correo         VARCHAR(100) NOT NULL,
-  direccion      TEXT         NOT NULL,
+  -- Dirección en columnas atómicas (1FN): antes era un solo campo de texto
+  calle          VARCHAR(100) NOT NULL,
+  numero         VARCHAR(20)  NOT NULL COMMENT 'Número exterior e interior; S/N si no tiene',
+  colonia        VARCHAR(80)  NOT NULL,
+  codigo_postal  CHAR(5)      NOT NULL,
+  ciudad         VARCHAR(80)  NOT NULL,
+  estado         VARCHAR(50)  NOT NULL COMMENT 'Entidad federativa',
   fecha_registro DATE         NOT NULL DEFAULT (CURRENT_DATE),
   activo         BOOLEAN      NOT NULL DEFAULT TRUE,
   PRIMARY KEY (id_cliente),
   UNIQUE KEY uq_cliente_rfc (rfc),
   CONSTRAINT chk_cliente_rfc CHECK (CHAR_LENGTH(rfc) BETWEEN 12 AND 13),
+  CONSTRAINT chk_cliente_cp  CHECK (codigo_postal REGEXP '^[0-9]{5}$'),
   CONSTRAINT chk_cliente_apellidos CHECK (
     tipo_persona = 'Fisica' OR apellidos IS NULL
   )
@@ -86,16 +93,16 @@ CREATE TABLE vehiculo (
   id_vehiculo      INT         NOT NULL AUTO_INCREMENT,
   id_modelo        INT         NOT NULL,
   placas           VARCHAR(10) NOT NULL,
-  numero_serie_vin VARCHAR(17) NOT NULL,
-  anio             INT         NOT NULL,
+  numero_serie_vin CHAR(17)    NOT NULL COMMENT 'VIN estándar de 17 caracteres',
+  anio             YEAR        NOT NULL,
   color            VARCHAR(30) NOT NULL,
   uso              ENUM('Particular','Comercial') NOT NULL,
   activo           BOOLEAN     NOT NULL DEFAULT TRUE,
   PRIMARY KEY (id_vehiculo),
   UNIQUE KEY uq_vehiculo_placas (placas),
   UNIQUE KEY uq_vehiculo_vin (numero_serie_vin),
-  CONSTRAINT chk_vehiculo_vin  CHECK (CHAR_LENGTH(numero_serie_vin) BETWEEN 10 AND 17),
-  CONSTRAINT chk_vehiculo_anio CHECK (anio BETWEEN 1900 AND 2100),
+  CONSTRAINT chk_vehiculo_vin  CHECK (CHAR_LENGTH(numero_serie_vin) = 17),
+  CONSTRAINT chk_vehiculo_anio CHECK (anio BETWEEN 1901 AND 2100),
   CONSTRAINT fk_vehiculo_modelo FOREIGN KEY (id_modelo)
     REFERENCES modelo (id_modelo) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB COMMENT='Activos vehiculares independientes';
@@ -146,7 +153,7 @@ CREATE TABLE poliza (
   fecha_emision      DATE          NOT NULL,
   fecha_inicio       DATE          NOT NULL,
   fecha_vencimiento  DATE          NOT NULL,
-  prima_total        DECIMAL(10,2) NOT NULL DEFAULT 0,
+  -- prima_total ya no se guarda (3FN): se calcula con SUM(prima_cobertura) en v_prima_poliza
   estado             ENUM('Activa','Por Vencer','Vencida','Cancelada') NOT NULL DEFAULT 'Activa',
   PRIMARY KEY (id_poliza),
   UNIQUE KEY uq_poliza_numero (numero_poliza),
@@ -154,7 +161,6 @@ CREATE TABLE poliza (
   KEY idx_poliza_vencimiento (fecha_vencimiento),
   KEY idx_poliza_estado (estado),
   CONSTRAINT chk_poliza_fechas CHECK (fecha_vencimiento > fecha_inicio),
-  CONSTRAINT chk_poliza_prima  CHECK (prima_total >= 0),
   CONSTRAINT fk_poliza_tipo FOREIGN KEY (id_tipo_poliza)
     REFERENCES tipo_poliza (id_tipo_poliza) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_poliza_cliente FOREIGN KEY (id_cliente)
@@ -174,8 +180,8 @@ CREATE TABLE poliza_cobertura (
   id_poliza           INT           NOT NULL,
   id_cobertura        INT           NOT NULL,
   suma_asegurada      DECIMAL(12,2) NOT NULL,
-  deducible           DECIMAL(5,2)  NOT NULL COMMENT 'Porcentaje deducible',
-  prima_cobertura     DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT 'Costo asignado a esta cobertura',
+  deducible           DECIMAL(5,2)  NOT NULL COMMENT 'Porcentaje deducible (0 a 100); no es un monto en dinero',
+  prima_cobertura     DECIMAL(10,2) NOT NULL COMMENT 'Prima de esta cobertura; su suma es la prima total de la póliza',
   PRIMARY KEY (id_poliza_cobertura),
   UNIQUE KEY uq_poliza_cobertura (id_poliza, id_cobertura),
   CONSTRAINT chk_pc_suma      CHECK (suma_asegurada >= 0),
@@ -194,7 +200,7 @@ CREATE TABLE pago (
   id_pago                 INT           NOT NULL AUTO_INCREMENT,
   id_poliza               INT           NOT NULL,
   id_usuario              INT           NULL COMMENT 'Cajero/agente que cobró (NULL mientras esté pendiente)',
-  numero_cuota            INT           NOT NULL DEFAULT 1,
+  numero_cuota            TINYINT UNSIGNED NOT NULL DEFAULT 1,
   monto                   DECIMAL(10,2) NOT NULL,
   fecha_vencimiento_cuota DATE          NOT NULL COMMENT 'Límite para pagar la cuota',
   fecha_pago              DATE          NULL     COMMENT 'Fecha real en que el cliente pagó',
@@ -221,18 +227,20 @@ CREATE TABLE pago (
 
 CREATE TABLE aviso_vencimiento (
   id_aviso         INT         NOT NULL AUTO_INCREMENT,
-  id_poliza        INT         NOT NULL,
-  id_pago          INT         NULL COMMENT 'Cuota si es aviso de cobro; NULL si es de póliza',
+  id_poliza        INT         NULL COMMENT 'Solo en avisos de renovación',
+  id_pago          INT         NULL COMMENT 'Solo en avisos de cobro; la póliza se obtiene por pago',
   tipo_aviso       ENUM('Renovacion_Poliza','Cobro_Cuota') NOT NULL DEFAULT 'Renovacion_Poliza',
   fecha_generacion DATE        NOT NULL,
-  dias_restantes   INT         NOT NULL,
+  -- dias_restantes ya no se guarda (3FN): se calcula con DATEDIFF al consultar
   medio_envio      ENUM('Correo','Notificación en Pantalla') NOT NULL,
   estado           ENUM('Pendiente','Enviado','Contactado','Renovado') NOT NULL DEFAULT 'Pendiente',
   PRIMARY KEY (id_aviso),
   KEY idx_aviso_estado (estado),
-  CONSTRAINT chk_aviso_tipo CHECK (
-    (tipo_aviso = 'Cobro_Cuota'       AND id_pago IS NOT NULL) OR
-    (tipo_aviso = 'Renovacion_Poliza' AND id_pago IS NULL)
+  -- Arco exclusivo: exactamente una de las dos llaves, según el tipo de aviso.
+  -- Así no existe la dependencia transitiva id_aviso → id_pago → id_poliza.
+  CONSTRAINT chk_aviso_arco CHECK (
+    (tipo_aviso = 'Cobro_Cuota'       AND id_pago IS NOT NULL AND id_poliza IS NULL) OR
+    (tipo_aviso = 'Renovacion_Poliza' AND id_poliza IS NOT NULL AND id_pago IS NULL)
   ),
   CONSTRAINT fk_aviso_poliza FOREIGN KEY (id_poliza)
     REFERENCES poliza (id_poliza) ON DELETE CASCADE ON UPDATE CASCADE,
@@ -274,13 +282,24 @@ CREATE TABLE cancelacion_poliza (
 CREATE TABLE reporte (
   id_reporte         INT         NOT NULL AUTO_INCREMENT,
   id_usuario         INT         NOT NULL,
-  tipo               VARCHAR(50) NOT NULL,
+  tipo               ENUM('Pólizas Vigentes','Vencimientos y Renovaciones','Cobranza y Pagos','Cancelaciones') NOT NULL,
   fecha_generacion   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  parametros_filtros TEXT        NOT NULL,
   PRIMARY KEY (id_reporte),
   CONSTRAINT fk_reporte_usuario FOREIGN KEY (id_usuario)
     REFERENCES usuario (id_usuario) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB COMMENT='Historial de generación de reportes';
+
+-- Parámetros de cada reporte (1FN): antes iban juntos en un campo de texto
+CREATE TABLE reporte_parametro (
+  id_parametro INT          NOT NULL AUTO_INCREMENT,
+  id_reporte   INT          NOT NULL,
+  clave        VARCHAR(30)  NOT NULL COMMENT 'folio, categoria, rango, registros, estado, filtros',
+  valor        VARCHAR(255) NOT NULL,
+  PRIMARY KEY (id_parametro),
+  UNIQUE KEY uq_reporte_parametro (id_reporte, clave),
+  CONSTRAINT fk_parametro_reporte FOREIGN KEY (id_reporte)
+    REFERENCES reporte (id_reporte) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB COMMENT='Parámetros y filtros de cada reporte generado';
 
 -- =====================================================================
 --  DATOS INICIALES DE CATÁLOGOS
@@ -347,3 +366,11 @@ SELECT v.id_vehiculo, v.id_modelo, mo.id_marca, ma.nombre_marca, mo.nombre AS mo
 FROM vehiculo v
 JOIN modelo mo ON mo.id_modelo = v.id_modelo
 JOIN marca  ma ON ma.id_marca  = mo.id_marca;
+
+-- Prima total de cada póliza = suma de las primas de sus coberturas (3FN: no se guarda).
+CREATE OR REPLACE VIEW v_prima_poliza AS
+SELECT p.id_poliza,
+       COALESCE(SUM(pc.prima_cobertura), 0) AS prima_total
+FROM poliza p
+LEFT JOIN poliza_cobertura pc ON pc.id_poliza = p.id_poliza
+GROUP BY p.id_poliza;

@@ -19,14 +19,15 @@ public record CoberturaContratada(String nombre, double sumaAsegurada, double de
     /**
      * Condiciones estándar de cada cobertura: Daños Materiales y Robo Total amparan el valor
      * del vehículo con deducible de 5 % y 10 %; RC y Gastos Médicos tienen suma fija y sin
-     * deducible. La prima por cobertura queda en 0 porque la prima se captura como total.
+     * deducible. La prima la captura el agente por cobertura; la prima total de la póliza es
+     * la suma de estas primas (vista v_prima_poliza).
      */
-    public static CoberturaContratada estandar(String nombre, double valorVehiculo) {
+    public static CoberturaContratada estandar(String nombre, double valorVehiculo, double prima) {
         return switch (nombre) {
-            case DANOS -> new CoberturaContratada(DANOS, valorVehiculo, 5, 0);
-            case ROBO -> new CoberturaContratada(ROBO, valorVehiculo, 10, 0);
-            case RC -> new CoberturaContratada(RC, SUMA_RC, 0, 0);
-            case GASTOS -> new CoberturaContratada(GASTOS, SUMA_GASTOS, 0, 0);
+            case DANOS -> new CoberturaContratada(DANOS, valorVehiculo, 5, prima);
+            case ROBO -> new CoberturaContratada(ROBO, valorVehiculo, 10, prima);
+            case RC -> new CoberturaContratada(RC, SUMA_RC, 0, prima);
+            case GASTOS -> new CoberturaContratada(GASTOS, SUMA_GASTOS, 0, prima);
             default -> throw new IllegalArgumentException("Cobertura desconocida: " + nombre);
         };
     }

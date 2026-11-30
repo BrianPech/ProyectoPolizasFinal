@@ -43,8 +43,10 @@ public class PolizaRepositorioJdbc extends BaseRepositorioJdbc implements Reposi
                    CONCAT(m.nombre_marca, ' ', mo.nombre, ' · ', v.placas) AS vehiculo,
                    a.nombre AS aseguradora,
                    t.nombre_tipo AS tipo,
+                   COALESCE(vp.prima_total, 0) AS prima_total,
                    cp.id_cancelacion, cp.motivo, cp.devolucion_prima
             FROM poliza p
+            LEFT JOIN v_prima_poliza vp ON vp.id_poliza = p.id_poliza
             JOIN cliente c ON c.id_cliente = p.id_cliente
             JOIN vehiculo v ON v.id_vehiculo = p.id_vehiculo
             JOIN modelo mo ON mo.id_modelo = v.id_modelo
@@ -123,8 +125,17 @@ public class PolizaRepositorioJdbc extends BaseRepositorioJdbc implements Reposi
                     "SELECT id_cobertura FROM cobertura WHERE nombre = ?", c.nombre()));
         }
 
+        // Prima total = suma de las primas de las coberturas (3FN: no se guarda en poliza).
+        BigDecimal prima = BigDecimal.ZERO;
+        for (CoberturaContratada c : coberturas) {
+            if (c.prima() <= 0) {
+                throw new PersistenciaException("La cobertura '" + c.nombre() + "' debe tener una prima mayor a 0.");
+            }
+            prima = prima.add(BigDecimal.valueOf(c.prima()));
+        }
+        prima = prima.setScale(2, RoundingMode.HALF_UP);
+
         // Cuotas: según la vigencia y la periodicidad (DER: genera cuotas 1 : 1..*).
-        BigDecimal prima = BigDecimal.valueOf(Formatos.parsearMonto(p.prima())).setScale(2, RoundingMode.HALF_UP);
         List<PlanCuotas.Cuota> cuotas;
         try {
             cuotas = PlanCuotas.generar(inicio, vencimiento, periodicidad, prima);
@@ -136,11 +147,11 @@ public class PolizaRepositorioJdbc extends BaseRepositorioJdbc implements Reposi
             int idPoliza = ejecutarInsertConIdTx(con, """
                     INSERT INTO poliza (numero_poliza, id_tipo_poliza, id_cliente, id_vehiculo, id_aseguradora,
                                         id_usuario, periodicidad_pago, fecha_emision, fecha_inicio,
-                                        fecha_vencimiento, prima_total, estado)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, ?, ?, ?, ?)
+                                        fecha_vencimiento, estado)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, ?, ?, ?)
                     """,
                     p.numero(), idTipo, idCliente, idVehiculo, idAseguradora, idAgente, periodicidad,
-                    inicio, vencimiento, prima, estado(p.estado()));
+                    inicio, vencimiento, estado(p.estado()));
             for (int i = 0; i < coberturas.size(); i++) {
                 CoberturaContratada c = coberturas.get(i);
                 ejecutarUpdateTx(con, """

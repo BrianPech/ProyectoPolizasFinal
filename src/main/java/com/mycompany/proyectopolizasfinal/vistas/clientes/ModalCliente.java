@@ -3,14 +3,22 @@ package com.mycompany.proyectopolizasfinal.vistas.clientes;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.mycompany.proyectopolizasfinal.componentes.ModalFormularioBase;
 import com.mycompany.proyectopolizasfinal.modelo.Cliente;
+import com.mycompany.proyectopolizasfinal.modelo.Direccion;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.Window;
 import java.util.function.Consumer;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JPanel;
 import javax.swing.JTextField;
 
 /**
  * Modal flotante para crear o editar un registro de `cliente` según `db_scheme.md`.
+ * La dirección se captura en partes (calle, número, colonia, C.P., ciudad y estado) porque
+ * cada una es una columna de la tabla (1FN).
  */
 public class ModalCliente extends ModalFormularioBase {
 
@@ -23,17 +31,22 @@ public class ModalCliente extends ModalFormularioBase {
     private final JTextField txtRfc = crearCampoTexto("12 o 13 caracteres (ej. PEMJ880412H19)");
     private final JTextField txtTelefono = crearCampoTexto("Ej. 55 4120 8831 (máx. 20)");
     private final JTextField txtCorreo = crearCampoTexto("correo@dominio.com (máx. 100)");
-    private final JTextField txtDireccion = crearCampoTexto("Calle, número, colonia y ciudad");
+    private final JTextField txtCalle = crearCampoTexto("Calle o avenida");
+    private final JTextField txtNumero = crearCampoTexto("Núm. (S/N)");
+    private final JTextField txtColonia = crearCampoTexto("Colonia o fraccionamiento");
+    private final JTextField txtCp = crearCampoTexto("C.P.");
+    private final JTextField txtCiudad = crearCampoTexto("Ciudad o municipio");
+    private final JTextField txtEstado = crearCampoTexto("Ej. Quintana Roo");
     private final JCheckBox chkActivo = new JCheckBox("Cliente activo", true);
 
     public ModalCliente(Window owner, Cliente existente, Consumer<Cliente> onGuardar) {
         super(owner,
                 existente == null ? "Nuevo Cliente" : "Editar Cliente",
                 existente == null ? "Registrar cliente" : "Editar cliente",
-                "Tabla cliente (tipo_persona, RFC, contacto, dirección, activo)",
+                "Tabla cliente (tipo_persona, RFC, contacto, dirección en partes, activo)",
                 "user.svg",
                 560,
-                515);
+                655);
         this.existente = existente;
         this.onGuardar = onGuardar;
 
@@ -43,12 +56,15 @@ public class ModalCliente extends ModalFormularioBase {
         agregarCampo(3, "RFC *", txtRfc);
         agregarCampo(4, "Teléfono *", txtTelefono);
         agregarCampo(5, "Correo *", txtCorreo);
-        agregarCampo(6, "Dirección *", txtDireccion);
+        agregarCampo(6, "Calle y número *", fila(txtCalle, 0.72, txtNumero, 0.28));
+        agregarCampo(7, "Colonia *", txtColonia);
+        agregarCampo(8, "C.P. y ciudad *", fila(txtCp, 0.28, txtCiudad, 0.72));
+        agregarCampo(9, "Estado *", txtEstado);
 
         chkActivo.setOpaque(false);
         chkActivo.setFocusPainted(false);
         chkActivo.putClientProperty(FlatClientProperties.STYLE, "font: -1;");
-        agregarCampo(7, "Activo", chkActivo);
+        agregarCampo(10, "Activo", chkActivo);
 
         cmbTipo.addActionListener(_ -> actualizarEstadoApellidos());
         if (existente != null) {
@@ -61,6 +77,22 @@ public class ModalCliente extends ModalFormularioBase {
         finalizarLayout(owner);
     }
 
+    /** Dos campos en un mismo renglón (por ejemplo, calle y número). */
+    private static JPanel fila(JComponent a, double pesoA, JComponent b, double pesoB) {
+        JPanel p = new JPanel(new GridBagLayout());
+        p.setOpaque(false);
+        GridBagConstraints g = new GridBagConstraints();
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.weightx = pesoA;
+        g.insets = new Insets(0, 0, 0, 8);
+        p.add(a, g);
+        g.gridx = 1;
+        g.weightx = pesoB;
+        g.insets = new Insets(0, 0, 0, 0);
+        p.add(b, g);
+        return p;
+    }
+
     private void cargarDatos(Cliente c) {
         cmbTipo.setSelectedItem(c.tipoPersona());
         txtNombre.setText(c.nombre());
@@ -68,8 +100,20 @@ public class ModalCliente extends ModalFormularioBase {
         txtRfc.setText(c.rfc());
         txtTelefono.setText(c.telefono());
         txtCorreo.setText(c.correo());
-        txtDireccion.setText(c.direccion() != null ? c.direccion() : "");
+        Direccion d = c.direccion();
+        if (d != null) {
+            txtCalle.setText(texto(d.calle()));
+            txtNumero.setText(texto(d.numero()));
+            txtColonia.setText(texto(d.colonia()));
+            txtCp.setText(texto(d.codigoPostal()));
+            txtCiudad.setText(texto(d.ciudad()));
+            txtEstado.setText(texto(d.estado()));
+        }
         chkActivo.setSelected(!"Inactivo".equalsIgnoreCase(c.estatus()));
+    }
+
+    private static String texto(String s) {
+        return s == null ? "" : s;
     }
 
     private void actualizarEstadoApellidos() {
@@ -82,7 +126,8 @@ public class ModalCliente extends ModalFormularioBase {
 
     @Override
     protected boolean validarYGuardar() {
-        limpiarErrores(txtNombre, txtApellidos, txtRfc, txtTelefono, txtCorreo, txtDireccion);
+        limpiarErrores(txtNombre, txtApellidos, txtRfc, txtTelefono, txtCorreo,
+                txtCalle, txtNumero, txtColonia, txtCp, txtCiudad, txtEstado);
         String nombre = txtNombre.getText().trim();
         if (nombre.isEmpty() || nombre.length() > 100) {
             return mostrarError("Ingresa un nombre válido (1 a 100 caracteres).", txtNombre);
@@ -103,9 +148,31 @@ public class ModalCliente extends ModalFormularioBase {
         if (correo.isEmpty() || correo.length() > 100 || !correo.contains("@")) {
             return mostrarError("Ingresa un correo válido (máx. 100 caracteres).", txtCorreo);
         }
-        String direccion = txtDireccion.getText().trim();
-        if (direccion.isEmpty()) {
-            return mostrarError("Ingresa la dirección del cliente.", txtDireccion);
+        String calle = txtCalle.getText().trim();
+        if (calle.isEmpty() || calle.length() > 100) {
+            return mostrarError("Ingresa la calle (1 a 100 caracteres).", txtCalle);
+        }
+        String numero = txtNumero.getText().trim();
+        if (numero.isEmpty()) {
+            numero = "S/N";
+        } else if (numero.length() > 20) {
+            return mostrarError("El número no debe exceder 20 caracteres.", txtNumero);
+        }
+        String colonia = txtColonia.getText().trim();
+        if (colonia.isEmpty() || colonia.length() > 80) {
+            return mostrarError("Ingresa la colonia (1 a 80 caracteres).", txtColonia);
+        }
+        String cp = txtCp.getText().trim();
+        if (!cp.matches("\\d{5}")) {
+            return mostrarError("El código postal debe tener 5 dígitos.", txtCp);
+        }
+        String ciudad = txtCiudad.getText().trim();
+        if (ciudad.isEmpty() || ciudad.length() > 80) {
+            return mostrarError("Ingresa la ciudad o municipio (1 a 80 caracteres).", txtCiudad);
+        }
+        String estado = txtEstado.getText().trim();
+        if (estado.isEmpty() || estado.length() > 50) {
+            return mostrarError("Ingresa el estado (1 a 50 caracteres).", txtEstado);
         }
 
         int polizas = existente != null ? existente.polizasActivas() : 0;
@@ -129,7 +196,7 @@ public class ModalCliente extends ModalFormularioBase {
                     (String) cmbTipo.getSelectedItem(),
                     tel,
                     correo,
-                    direccion,
+                    new Direccion(calle, numero, colonia, cp, ciudad, estado),
                     polizas,
                     resumen,
                     prima,

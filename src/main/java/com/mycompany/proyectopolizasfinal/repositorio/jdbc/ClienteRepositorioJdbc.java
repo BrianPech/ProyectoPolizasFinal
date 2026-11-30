@@ -1,6 +1,7 @@
 package com.mycompany.proyectopolizasfinal.repositorio.jdbc;
 
 import com.mycompany.proyectopolizasfinal.modelo.Cliente;
+import com.mycompany.proyectopolizasfinal.modelo.Direccion;
 import com.mycompany.proyectopolizasfinal.repositorio.PersistenciaException;
 import com.mycompany.proyectopolizasfinal.repositorio.RepositorioCrud;
 import com.mycompany.proyectopolizasfinal.util.Formatos;
@@ -19,7 +20,8 @@ public class ClienteRepositorioJdbc extends BaseRepositorioJdbc implements Repos
             SELECT c.*,
                    (SELECT COUNT(*) FROM poliza p
                      WHERE p.id_cliente = c.id_cliente AND p.estado IN ('Activa','Por Vencer')) AS polizas_activas,
-                   (SELECT COALESCE(SUM(p.prima_total), 0) FROM poliza p
+                   (SELECT COALESCE(SUM(vp.prima_total), 0) FROM poliza p
+                     JOIN v_prima_poliza vp ON vp.id_poliza = p.id_poliza
                      WHERE p.id_cliente = c.id_cliente AND p.estado IN ('Activa','Por Vencer')) AS prima_activa,
                    (SELECT COUNT(*) FROM pago g JOIN poliza p ON p.id_poliza = g.id_poliza
                      WHERE p.id_cliente = c.id_cliente AND g.estado = 'Vencido') AS pagos_vencidos
@@ -42,24 +44,30 @@ public class ClienteRepositorioJdbc extends BaseRepositorioJdbc implements Repos
 
     @Override
     public Cliente guardar(Cliente c) {
+        Direccion d = direccion(c);
         int id = ejecutarInsertConId("""
-                INSERT INTO cliente (tipo_persona, nombre, apellidos, rfc, telefono, correo, direccion,
+                INSERT INTO cliente (tipo_persona, nombre, apellidos, rfc, telefono, correo,
+                                     calle, numero, colonia, codigo_postal, ciudad, estado,
                                      fecha_registro, activo)
-                VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_DATE, ?)
                 """,
-                tipo(c), c.nombre(), apellidos(c), c.rfc(), c.telefono(), c.correo(), c.direccion(),
+                tipo(c), c.nombre(), apellidos(c), c.rfc(), c.telefono(), c.correo(),
+                d.calle(), d.numero(), d.colonia(), d.codigoPostal(), d.ciudad(), d.estado(),
                 activo(c));
         return buscarPorId(id).orElse(c.conId(id));
     }
 
     @Override
     public Cliente actualizar(Cliente c) {
+        Direccion d = direccion(c);
         int filas = ejecutarUpdate("""
                 UPDATE cliente SET tipo_persona = ?, nombre = ?, apellidos = ?, rfc = ?, telefono = ?,
-                                   correo = ?, direccion = ?, activo = ?
+                                   correo = ?, calle = ?, numero = ?, colonia = ?, codigo_postal = ?,
+                                   ciudad = ?, estado = ?, activo = ?
                 WHERE id_cliente = ?
                 """,
-                tipo(c), c.nombre(), apellidos(c), c.rfc(), c.telefono(), c.correo(), c.direccion(),
+                tipo(c), c.nombre(), apellidos(c), c.rfc(), c.telefono(), c.correo(),
+                d.calle(), d.numero(), d.colonia(), d.codigoPostal(), d.ciudad(), d.estado(),
                 activo(c), c.id());
         if (filas == 0) {
             throw new PersistenciaException("No se encontró el cliente con id=" + c.id());
@@ -78,6 +86,24 @@ public class ClienteRepositorioJdbc extends BaseRepositorioJdbc implements Repos
 
     private static String apellidos(Cliente c) {
         return "Moral".equalsIgnoreCase(c.tipoPersona()) ? null : vacioANull(c.apellidos());
+    }
+
+    /** La dirección es obligatoria y su código postal debe tener 5 dígitos (chk_cliente_cp). */
+    private static Direccion direccion(Cliente c) {
+        Direccion d = c.direccion();
+        if (d == null || vacio(d.calle()) || vacio(d.numero()) || vacio(d.colonia())
+                || vacio(d.ciudad()) || vacio(d.estado())) {
+            throw new PersistenciaException("Completa la dirección del cliente: calle, número, colonia, C.P., ciudad y estado.");
+        }
+        if (d.codigoPostal() == null || !d.codigoPostal().trim().matches("\\d{5}")) {
+            throw new PersistenciaException("El código postal debe tener 5 dígitos.");
+        }
+        return new Direccion(d.calle().trim(), d.numero().trim(), d.colonia().trim(),
+                d.codigoPostal().trim(), d.ciudad().trim(), d.estado().trim());
+    }
+
+    private static boolean vacio(String s) {
+        return s == null || s.isBlank();
     }
 
     private static boolean activo(Cliente c) {
@@ -105,7 +131,8 @@ public class ClienteRepositorioJdbc extends BaseRepositorioJdbc implements Repos
                 rs.getString("tipo_persona"),
                 rs.getString("telefono"),
                 rs.getString("correo"),
-                rs.getString("direccion"),
+                new Direccion(rs.getString("calle"), rs.getString("numero"), rs.getString("colonia"),
+                        rs.getString("codigo_postal"), rs.getString("ciudad"), rs.getString("estado")),
                 activas,
                 resumen,
                 Formatos.formatearMoneda(rs.getDouble("prima_activa")),

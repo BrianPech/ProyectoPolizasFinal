@@ -31,7 +31,6 @@ public class MovimientoPagoRepositorioJdbc extends BaseRepositorioJdbc implement
 
     private static final Pattern CUOTA = Pattern.compile("Cuota\\s+(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern RECIBO = Pattern.compile("Recibo\\s*#\\s*(\\S+)", Pattern.CASE_INSENSITIVE);
-    private static final Pattern DIAS = Pattern.compile("(-?\\d+)");
 
     private static final String SQL_PAGO = """
             SELECT g.*, p.numero_poliza,
@@ -41,11 +40,19 @@ public class MovimientoPagoRepositorioJdbc extends BaseRepositorioJdbc implement
             JOIN cliente c ON c.id_cliente = p.id_cliente
             """;
 
+    /*
+     * Arco exclusivo: un aviso de renovación guarda id_poliza y uno de cobro guarda id_pago;
+     * la póliza del aviso de cobro se obtiene a través de su cuota. Los días restantes no se
+     * guardan (3FN): se calculan con DATEDIFF contra la fecha límite de la cuota o el
+     * vencimiento de la póliza.
+     */
     private static final String SQL_AVISO = """
             SELECT av.*, p.numero_poliza,
-                   TRIM(CONCAT(c.nombre, ' ', COALESCE(c.apellidos, ''))) AS cliente
+                   TRIM(CONCAT(c.nombre, ' ', COALESCE(c.apellidos, ''))) AS cliente,
+                   DATEDIFF(COALESCE(g.fecha_vencimiento_cuota, p.fecha_vencimiento), CURDATE()) AS dias_restantes
             FROM aviso_vencimiento av
-            JOIN poliza p ON p.id_poliza = av.id_poliza
+            LEFT JOIN pago g ON g.id_pago = av.id_pago
+            JOIN poliza p ON p.id_poliza = COALESCE(av.id_poliza, g.id_poliza)
             JOIN cliente c ON c.id_cliente = p.id_cliente
             """;
 
@@ -187,15 +194,22 @@ public class MovimientoPagoRepositorioJdbc extends BaseRepositorioJdbc implement
                             "La póliza no tiene cuotas pendientes para enviar un aviso de cobro."));
         }
         String estado = estadoAviso(m.estado());
+        // Arco exclusivo (chk_aviso_arco): cobro -> solo id_pago; renovación -> solo id_poliza.
         return ejecutarInsertConId("""
                 INSERT INTO aviso_vencimiento (id_poliza, id_pago, tipo_aviso, fecha_generacion,
-                                               dias_restantes, medio_envio, estado)
-                VALUES (?, ?, ?, CURRENT_DATE, ?, ?, ?)
+                                               medio_envio, estado)
+                VALUES (?, ?, ?, CURRENT_DATE, ?, ?)
                 """,
-                idPoliza, idPago, deCobro ? "Cobro_Cuota" : "Renovacion_Poliza",
-                extraerEntero(DIAS, m.detalleFecha(), 0),
+                deCobro ? null : idPoliza, idPago, deCobro ? "Cobro_Cuota" : "Renovacion_Poliza",
                 "Correo".equalsIgnoreCase(m.canal()) ? "Correo" : "Notificación en Pantalla",
                 estado == null ? "Pendiente" : estado);
+    }
+
+    private static String textoDias(int dias) {
+        if (dias > 1) return "Faltan " + dias + " días";
+        if (dias == 1) return "Falta 1 día";
+        if (dias == 0) return "Vence hoy";
+        return "Venció hace " + (-dias) + (dias == -1 ? " día" : " días");
     }
 
     private MovimientoPago mapearAviso(ResultSet rs) throws SQLException {
@@ -209,7 +223,7 @@ public class MovimientoPagoRepositorioJdbc extends BaseRepositorioJdbc implement
                 rs.getString("medio_envio"),
                 "Generado " + fecha,
                 fecha,
-                "Faltan " + rs.getInt("dias_restantes") + " días",
+                textoDias(rs.getInt("dias_restantes")),
                 "—",
                 rs.getString("estado"));
     }

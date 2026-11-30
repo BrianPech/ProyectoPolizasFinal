@@ -79,12 +79,17 @@ public class PolizasWizzard extends JDialog {
     private final JCheckBox chkRobo = new JCheckBox("Robo total", true);
     private final JCheckBox chkRc = new JCheckBox("Responsabilidad civil", true);
     private final JCheckBox chkGastos = new JCheckBox("Gastos médicos ocupantes", true);
+    // Prima de cada cobertura: la prima total de la póliza es su suma (no se guarda, 3FN)
+    private final JTextField txtPrimaDanos = crearCampo("Prima MXN");
+    private final JTextField txtPrimaRobo = crearCampo("Prima MXN");
+    private final JTextField txtPrimaRc = crearCampo("Prima MXN");
+    private final JTextField txtPrimaGastos = crearCampo("Prima MXN");
 
     // Paso 3
     private final JComboBox<String> cmbPeriodicidad = crearCombo(new String[]{"Contado", "Semestral", "Trimestral", "Mensual"});
     private final JDateInput dateInicio = new JDateInput(LocalDate.now(), true);
     private final JDateInput dateVigencia = new JDateInput(LocalDate.now().plusYears(1), true);
-    private final JTextField txtPrima = crearCampo("Ej. 12450");
+    private final JTextField txtPrima = crearCampo("Suma de las primas por cobertura");
     private final JComboBox<String> cmbEstado = crearCombo(new String[]{"Activa", "Por Vencer", "Vencida"});
 
     // Paso 4 (Resumen)
@@ -123,7 +128,7 @@ public class PolizasWizzard extends JDialog {
         JPanel root = new JPanel(new BorderLayout(0, 14));
         root.setOpaque(false);
         root.setBorder(BorderFactory.createEmptyBorder(top, 22, 18, 22));
-        root.setPreferredSize(new Dimension(620, 535 - (38 - top)));
+        root.setPreferredSize(new Dimension(620, 585 - (38 - top)));
 
         root.add(crearEncabezado(), BorderLayout.NORTH);
         root.add(crearContenedorPasos(), BorderLayout.CENTER);
@@ -135,6 +140,11 @@ public class PolizasWizzard extends JDialog {
 
         cmbPeriodicidad.addActionListener(_ -> actualizarVigenciaPorPeriodicidad());
         cmbPaquete.addActionListener(_ -> sincronizarCoberturasPorPaquete());
+        for (JCheckBox chk : new JCheckBox[]{chkDanos, chkRobo, chkRc, chkGastos}) {
+            chk.addActionListener(_ -> actualizarCamposPrima());
+        }
+        txtPrima.setEditable(false);
+        actualizarCamposPrima();
         btnCancelar.addActionListener(_ -> dispose());
         btnAnterior.addActionListener(_ -> irAPaso(pasoActual - 1));
         btnSiguiente.addActionListener(_ -> avanzarOGuardar());
@@ -269,13 +279,19 @@ public class PolizasWizzard extends JDialog {
         lblCob.putClientProperty(FlatClientProperties.STYLE, "font: bold -1;");
         p.add(lblCob, gbc);
 
-        JPanel gridCob = new JPanel(new GridLayout(2, 2, 10, 8));
+        // Cada renglón: casilla de la cobertura y su prima
+        JPanel gridCob = new JPanel(new GridLayout(4, 2, 10, 6));
         gridCob.setOpaque(false);
-        for (JCheckBox chk : new JCheckBox[]{chkDanos, chkRobo, chkRc, chkGastos}) {
+        JCheckBox[] casillas = {chkDanos, chkRobo, chkRc, chkGastos};
+        JTextField[] primas = {txtPrimaDanos, txtPrimaRobo, txtPrimaRc, txtPrimaGastos};
+        for (int i = 0; i < casillas.length; i++) {
+            JCheckBox chk = casillas[i];
             chk.setOpaque(false);
             chk.setFocusPainted(false);
             chk.putClientProperty(FlatClientProperties.STYLE, "font: -1;");
+            primas[i].setPreferredSize(new Dimension(0, 30));
             gridCob.add(chk);
+            gridCob.add(primas[i]);
         }
 
         gbc.gridy = 4;
@@ -291,7 +307,7 @@ public class PolizasWizzard extends JDialog {
         agregarFila(p, gbc, 0, "Forma de pago / Periodicidad", cmbPeriodicidad, 0.36, 10);
         agregarFila(p, gbc, 1, "Fecha de inicio *", dateInicio, 0.36, 10);
         agregarFila(p, gbc, 2, "Fecha de vencimiento *", dateVigencia, 0.36, 10);
-        agregarFila(p, gbc, 3, "Prima total (MXN) *", txtPrima, 0.36, 10);
+        agregarFila(p, gbc, 3, "Prima total (suma de coberturas)", txtPrima, 0.36, 10);
         agregarFila(p, gbc, 4, "Estado inicial", cmbEstado, 0.36, 10);
         agregarRellenoVertical(p, gbc, 5);
         return p;
@@ -342,6 +358,28 @@ public class PolizasWizzard extends JDialog {
         chkRobo.setSelected("Amplia".equals(paquete) || "Limitada".equals(paquete));
         chkRc.setSelected(true);
         chkGastos.setSelected("Amplia".equals(paquete) || "Limitada".equals(paquete));
+        actualizarCamposPrima();
+    }
+
+    /** Solo las coberturas marcadas tienen prima; la de las desmarcadas se limpia. */
+    private void actualizarCamposPrima() {
+        JCheckBox[] casillas = {chkDanos, chkRobo, chkRc, chkGastos};
+        JTextField[] primas = {txtPrimaDanos, txtPrimaRobo, txtPrimaRc, txtPrimaGastos};
+        for (int i = 0; i < casillas.length; i++) {
+            primas[i].setEnabled(casillas[i].isSelected());
+            if (!casillas[i].isSelected()) {
+                primas[i].setText("");
+            }
+        }
+    }
+
+    /** Prima total = suma de las primas de las coberturas marcadas. */
+    private double primaTotal() {
+        double total = 0;
+        for (CoberturaContratada c : coberturasSeleccionadas()) {
+            total += c.prima();
+        }
+        return total;
     }
 
     private void avanzarOGuardar() {
@@ -349,6 +387,9 @@ public class PolizasWizzard extends JDialog {
             return;
         }
         if (pasoActual < 3) {
+            if (pasoActual == 1) {
+                txtPrima.setText(Formatos.formatearMoneda(primaTotal()));
+            }
             if (pasoActual == 2) {
                 poblarResumen();
             }
@@ -412,6 +453,13 @@ public class PolizasWizzard extends JDialog {
                 return mostrarError("Ingresa la suma asegurada del vehículo (Daños materiales y Robo total la usan).",
                         txtSumaAsegurada);
             }
+            JCheckBox[] casillas = {chkDanos, chkRobo, chkRc, chkGastos};
+            JTextField[] primas = {txtPrimaDanos, txtPrimaRobo, txtPrimaRc, txtPrimaGastos};
+            for (int i = 0; i < casillas.length; i++) {
+                if (casillas[i].isSelected() && Formatos.parsearMontoCaptura(primas[i].getText()) <= 0) {
+                    return mostrarError("Ingresa la prima de «" + casillas[i].getText() + "» (mayor a 0).", primas[i]);
+                }
+            }
         } else if (pasoActual == 2) {
             if (!dateInicio.isValidDate() || dateInicio.getDate() == null) {
                 dateInicio.setError(true);
@@ -427,8 +475,8 @@ public class PolizasWizzard extends JDialog {
                 dateVigencia.setError(true);
                 return mostrarError("La fecha de vencimiento debe ser posterior a la de inicio.", null);
             }
-            if (Formatos.parsearMontoCaptura(txtPrima.getText()) <= 0) {
-                return mostrarError("Ingresa una prima válida mayor a 0.", txtPrima);
+            if (primaTotal() <= 0) {
+                return mostrarError("La prima total debe ser mayor a 0: revisa las primas del paso 2.", null);
             }
         }
         return true;
@@ -438,7 +486,8 @@ public class PolizasWizzard extends JDialog {
         lblError.setText(" ");
         dateInicio.setError(false);
         dateVigencia.setError(false);
-        for (JTextField f : new JTextField[]{txtNumero, txtCliente, txtVehiculo, txtSumaAsegurada, txtPrima}) {
+        for (JTextField f : new JTextField[]{txtNumero, txtCliente, txtVehiculo, txtSumaAsegurada, txtPrima,
+                txtPrimaDanos, txtPrimaRobo, txtPrimaRc, txtPrimaGastos}) {
             f.putClientProperty(FlatClientProperties.OUTLINE, null);
         }
     }
@@ -465,7 +514,7 @@ public class PolizasWizzard extends JDialog {
     }
 
     private Poliza construirResultado() {
-        double monto = Formatos.parsearMontoCaptura(txtPrima.getText());
+        double monto = primaTotal();
         return new Poliza(
                 0,
                 txtNumero.getText().trim(),
@@ -489,11 +538,15 @@ public class PolizasWizzard extends JDialog {
     private List<CoberturaContratada> coberturasSeleccionadas() {
         double valorVehiculo = Math.max(0, Formatos.parsearMontoCaptura(txtSumaAsegurada.getText()));
         List<CoberturaContratada> lista = new ArrayList<>();
-        if (chkDanos.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.DANOS, valorVehiculo));
-        if (chkRobo.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.ROBO, valorVehiculo));
-        if (chkRc.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.RC, valorVehiculo));
-        if (chkGastos.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.GASTOS, valorVehiculo));
+        if (chkDanos.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.DANOS, valorVehiculo, prima(txtPrimaDanos)));
+        if (chkRobo.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.ROBO, valorVehiculo, prima(txtPrimaRobo)));
+        if (chkRc.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.RC, valorVehiculo, prima(txtPrimaRc)));
+        if (chkGastos.isSelected()) lista.add(CoberturaContratada.estandar(CoberturaContratada.GASTOS, valorVehiculo, prima(txtPrimaGastos)));
         return lista;
+    }
+
+    private static double prima(JTextField campo) {
+        return Math.max(0, Formatos.parsearMontoCaptura(campo.getText()));
     }
 
     /**
