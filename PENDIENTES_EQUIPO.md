@@ -65,4 +65,5 @@ Rama: `feature/conexion-mysql` · Actualizado: 29 de noviembre de 2026
 - **3FN:** ya no hay dependencias transitivas. `vehiculo → modelo → marca` se resolvió con la tabla `modelo`; `aviso_vencimiento` usa arco exclusivo (CHECK `chk_aviso_arco`), y `prima_total` y `dias_restantes` se calculan en lugar de guardarse.
 - `poliza.estado` y `pago.estado` se siguen guardando porque «Cancelada» / «Cancelado» no se pueden deducir de las fechas.
 - `deducible` se queda como `DECIMAL(5,2)` porque es un porcentaje (0 a 100), no un monto en dinero.
-- **El documento Word todavía no refleja esta última normalización** (secciones 3.4 a 3.6, DER, modelo relacional, script y Fase 4).
+- `reporte.tipo` tiene además `CHECK (tipo <> '')`: el MySQL de XAMPP no usa modo estricto y, sin ese CHECK, un tipo que no está en el ENUM se guardaría vacío.
+- El documento corregido ya refleja esta normalización: DER de 16 entidades, §3.4 a §3.6, modelo relacional, script, pruebas de la §6.2 (11 pruebas) y Fase 4.

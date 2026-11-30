@@ -285,6 +285,8 @@ CREATE TABLE reporte (
   tipo               ENUM('Pólizas Vigentes','Vencimientos y Renovaciones','Cobranza y Pagos','Cancelaciones') NOT NULL,
   fecha_generacion   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id_reporte),
+  -- Sin modo estricto, MySQL guarda '' cuando el valor no está en el ENUM: se rechaza aquí
+  CONSTRAINT chk_reporte_tipo CHECK (tipo <> ''),
   CONSTRAINT fk_reporte_usuario FOREIGN KEY (id_usuario)
     REFERENCES usuario (id_usuario) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB COMMENT='Historial de generación de reportes';

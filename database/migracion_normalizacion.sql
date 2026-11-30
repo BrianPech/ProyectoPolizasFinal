@@ -166,6 +166,8 @@ WHERE LOCATE('=', linea) > 1;
 ALTER TABLE reporte
   MODIFY tipo ENUM('Pólizas Vigentes','Vencimientos y Renovaciones','Cobranza y Pagos','Cancelaciones') NOT NULL,
   DROP COLUMN parametros_filtros;
+-- Sin modo estricto, MySQL guarda '' cuando el valor no está en el ENUM: se rechaza con un CHECK
+ALTER TABLE reporte ADD CONSTRAINT chk_reporte_tipo CHECK (tipo <> '');
 
 -- ---------------------------------------------------------------------
 -- 7) Vista de vehículos (se recrea por el cambio de tipos) y comprobación final
