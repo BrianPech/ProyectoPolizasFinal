@@ -4,7 +4,9 @@ import com.mycompany.proyectopolizasfinal.modelo.Cancelacion;
 import com.mycompany.proyectopolizasfinal.modelo.MovimientoPago;
 import com.mycompany.proyectopolizasfinal.modelo.Poliza;
 import com.mycompany.proyectopolizasfinal.repositorio.RepositorioCrud;
+import com.mycompany.proyectopolizasfinal.util.Formatos;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Controlador del módulo de Pólizas (listado, cancelaciones y detalle).
@@ -52,9 +54,25 @@ public class ControladorPolizas extends ControladorListado<Poliza> {
         return actualizar(poliza.conCancelacion(cancelacion));
     }
 
+    /** Filas para la pestaña Coberturas: nombre, suma asegurada, deducible y prima (poliza_cobertura). */
     public List<Object[]> coberturasDe(Poliza p) {
-        // TODO(BD): consultar tabla poliza_cobertura cuando se conecte MySQL.
-        return List.of();
+        if (p == null) {
+            return List.of();
+        }
+        return p.coberturas().stream()
+                .map(c -> new Object[]{
+                    c.nombre(),
+                    Formatos.formatearMoneda(c.sumaAsegurada()),
+                    formatearPorcentaje(c.deducible()),
+                    c.prima() > 0 ? Formatos.formatearMoneda(c.prima()) : "Incluida en la prima total"
+                })
+                .toList();
+    }
+
+    private static String formatearPorcentaje(double valor) {
+        return valor == Math.rint(valor)
+                ? String.format(Locale.ROOT, "%.0f %%", valor)
+                : String.format(Locale.ROOT, "%.2f %%", valor);
     }
 
     public List<Object[]> pagosDe(Poliza p) {

@@ -46,6 +46,24 @@ public abstract class BaseRepositorioJdbc {
         return lista.isEmpty() ? Optional.empty() : Optional.of(lista.get(0));
     }
 
+    /** Ejecuta un SELECT que devuelve un solo entero (ej. un id); vacío si no hay filas o es NULL. */
+    protected final Optional<Integer> consultarEntero(String sql, Object... params) {
+        return consultarUno(sql, rs -> {
+            int v = rs.getInt(1);
+            return rs.wasNull() ? null : v;
+        }, params).filter(v -> v != null);
+    }
+
+    /** Igual que {@link #consultarEntero} pero lanza un error legible si no encuentra el registro. */
+    protected final int requerirId(String mensajeSiNoExiste, String sql, Object... params) {
+        return consultarEntero(sql, params)
+                .orElseThrow(() -> new PersistenciaException(mensajeSiNoExiste));
+    }
+
+    protected static String vacioANull(String s) {
+        return (s == null || s.isBlank()) ? null : s.trim();
+    }
+
     protected final int ejecutarInsertConId(String sql, Object... params) {
         try (Connection con = conexionBD.abrirConexion();
              PreparedStatement ps = preparar(con, sql, true, params)) {
@@ -67,6 +85,57 @@ public abstract class BaseRepositorioJdbc {
             return ps.executeUpdate();
         } catch (SQLException ex) {
             throw new PersistenciaException("Error al actualizar en BD: " + ex.getMessage(), ex);
+        }
+    }
+
+    // ------------------------------------------------------------------ transacciones
+
+    /** Operación que usa una sola conexión dentro de una transacción. */
+    @FunctionalInterface
+    protected interface OperacionTx<T> {
+        T ejecutar(Connection con) throws SQLException;
+    }
+
+    /**
+     * Ejecuta varias sentencias como una unidad: si alguna falla se hace ROLLBACK y no queda
+     * nada a medias (por ejemplo, una póliza sin coberturas ni cuotas).
+     */
+    protected final <T> T enTransaccion(OperacionTx<T> operacion) {
+        try (Connection con = conexionBD.abrirConexion()) {
+            boolean autoCommit = con.getAutoCommit();
+            con.setAutoCommit(false);
+            try {
+                T resultado = operacion.ejecutar(con);
+                con.commit();
+                return resultado;
+            } catch (SQLException | RuntimeException ex) {
+                con.rollback();
+                throw ex;
+            } finally {
+                con.setAutoCommit(autoCommit);
+            }
+        } catch (SQLException ex) {
+            throw new PersistenciaException("Error al guardar en BD (no se guardó ningún cambio): " + ex.getMessage(), ex);
+        }
+    }
+
+    /** INSERT dentro de una transacción; devuelve la llave generada. */
+    protected static int ejecutarInsertConIdTx(Connection con, String sql, Object... params) throws SQLException {
+        try (PreparedStatement ps = preparar(con, sql, true, params)) {
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) {
+                    return keys.getInt(1);
+                }
+            }
+            throw new SQLException("El INSERT no devolvió llave generada.");
+        }
+    }
+
+    /** INSERT/UPDATE/DELETE dentro de una transacción; devuelve las filas afectadas. */
+    protected static int ejecutarUpdateTx(Connection con, String sql, Object... params) throws SQLException {
+        try (PreparedStatement ps = preparar(con, sql, false, params)) {
+            return ps.executeUpdate();
         }
     }
 

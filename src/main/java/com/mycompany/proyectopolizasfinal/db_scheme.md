@@ -37,7 +37,12 @@ Table cliente {
   rfc varchar(13) [unique, not null]
   telefono varchar(20) [not null]
   correo varchar(100) [not null]
-  direccion text [not null]
+  calle varchar(100) [not null]
+  numero varchar(20) [not null, note: 'S/N si no tiene']
+  colonia varchar(80) [not null]
+  codigo_postal char(5) [not null, note: '5 dígitos']
+  ciudad varchar(80) [not null]
+  estado varchar(50) [not null, note: 'Entidad federativa']
   fecha_registro date [not null]
   activo boolean [default: true, not null]
 
@@ -57,15 +62,30 @@ Table marca {
 }
 
 // --------------------------------------------------------
-// 3. VEHÍCULOS (Desacoplado de cliente; FK a marca)
+// 2b. MODELOS (Catálogo por marca; elimina vehiculo → modelo → marca)
+// --------------------------------------------------------
+Table modelo {
+  id_modelo int [pk, increment]
+  id_marca int [not null]
+  nombre varchar(50) [not null, note: 'Versa, Corolla, Silverado, etc.']
+  activo boolean [default: true, not null]
+
+  indexes {
+    (id_marca, nombre) [unique]
+  }
+
+  Note: 'Catálogo de modelos por marca'
+}
+
+// --------------------------------------------------------
+// 3. VEHÍCULOS (Desacoplado de cliente; FK a modelo)
 // --------------------------------------------------------
 Table vehiculo {
   id_vehiculo int [pk, increment]
-  id_marca int [not null]
+  id_modelo int [not null]
   placas varchar(10) [unique, not null]
-  numero_serie_vin varchar(17) [unique, not null]
-  modelo varchar(50) [not null]
-  anio int [not null]
+  numero_serie_vin char(17) [unique, not null, note: 'Exactamente 17 caracteres']
+  anio year [not null]
   color varchar(30) [not null]
   uso varchar(30) [not null, note: 'Particular o Comercial']
   activo boolean [default: true, not null]
@@ -128,7 +148,6 @@ Table poliza {
   fecha_emision date [not null]
   fecha_inicio date [not null]
   fecha_vencimiento date [not null]
-  prima_total decimal(10,2) [not null]
   estado varchar(20) [default: 'Activa', not null, note: 'ENUM: Activa, Por Vencer, Vencida, Cancelada']
 
   Note: 'Contrato nuclear que vincula cliente, coche, aseguradora y agente'
@@ -159,7 +178,7 @@ Table pago {
   id_pago int [pk, increment]
   id_poliza int [not null]
   id_usuario int [null, note: 'Cajero/agente que cobró (null mientras esté pendiente)']
-  numero_cuota int [default: 1, not null, note: 'Cuota 1, 2, 3...']
+  numero_cuota tinyint [default: 1, not null, note: 'TINYINT UNSIGNED: cuota 1, 2, 3...']
   monto decimal(10,2) [not null]
   fecha_vencimiento_cuota date [not null, note: 'Límite para pagar la cuota']
   fecha_pago date [null, note: 'Fecha real en que el cliente pagó']
@@ -175,11 +194,10 @@ Table pago {
 // --------------------------------------------------------
 Table aviso_vencimiento {
   id_aviso int [pk, increment]
-  id_poliza int [not null]
-  id_pago int [null, note: 'Apunta a la cuota si es aviso de cobro; NULL si es de póliza']
+  id_poliza int [null, note: 'Solo en avisos de renovación (arco exclusivo con id_pago)']
+  id_pago int [null, note: 'Solo en avisos de cobro; la póliza se obtiene por pago']
   tipo_aviso varchar(20) [default: 'Renovacion_Poliza', not null, note: 'ENUM: Renovacion_Poliza, Cobro_Cuota']
-  fecha_generacion date [not null]
-  dias_restantes int [not null]
+  fecha_generacion date [not null, note: 'Los días restantes se calculan con DATEDIFF; no se guardan']
   medio_envio varchar(50) [not null, note: 'Correo, Notificación en Pantalla']
   estado varchar(20) [default: 'Pendiente', not null, note: 'ENUM: Pendiente, Enviado, Contactado, Renovado']
 
@@ -234,11 +252,26 @@ Table usuario {
 Table reporte {
   id_reporte int [pk, increment]
   id_usuario int [not null]
-  tipo varchar(50) [not null]
+  tipo varchar(30) [not null, note: 'ENUM: Pólizas Vigentes, Vencimientos y Renovaciones, Cobranza y Pagos, Cancelaciones']
   fecha_generacion datetime [not null]
-  parametros_filtros text [not null]
 
   Note: 'Historial de generación de reportes'
+}
+
+// --------------------------------------------------------
+// 15. PARÁMETROS DE REPORTE (1FN: un valor por fila)
+// --------------------------------------------------------
+Table reporte_parametro {
+  id_parametro int [pk, increment]
+  id_reporte int [not null]
+  clave varchar(30) [not null, note: 'folio, categoria, rango, registros, estado, filtros']
+  valor varchar(255) [not null]
+
+  indexes {
+    (id_reporte, clave) [unique]
+  }
+
+  Note: 'Parámetros y filtros de cada reporte generado'
 }
 
 // ========================================================
@@ -246,7 +279,8 @@ Table reporte {
 // ========================================================
 
 // Marca -> Vehículo
-Ref: vehiculo.id_marca > marca.id_marca [delete: restrict]
+Ref: modelo.id_marca > marca.id_marca [delete: cascade]
+Ref: vehiculo.id_modelo > modelo.id_modelo [delete: restrict]
 
 // Póliza y sus nexos
 Ref: poliza.id_tipo_poliza > tipo_poliza.id_tipo_poliza [delete: restrict]
@@ -275,3 +309,4 @@ Ref: cancelacion_poliza.id_usuario_autoriza > usuario.id_usuario [delete: restri
 // Seguridad y Auditoría
 Ref: usuario.id_rol > rol.id_rol [delete: restrict]
 Ref: reporte.id_usuario > usuario.id_usuario [delete: restrict]
+Ref: reporte_parametro.id_reporte > reporte.id_reporte [delete: cascade]

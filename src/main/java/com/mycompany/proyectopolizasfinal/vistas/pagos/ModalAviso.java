@@ -19,24 +19,22 @@ public class ModalAviso extends ModalFormularioBase {
     private final JTextField txtPoliza = crearCampoTexto("Ej. POL-2026-0139 · María López");
     private final JComboBox<String> cmbTipoAviso = crearCombo(new String[]{"Renovacion_Poliza", "Cobro_Cuota"});
     private final JComboBox<String> cmbMedio = crearCombo(new String[]{"Correo", "Notificación en Pantalla"});
-    private final JTextField txtDias = crearCampoTexto("Ej. 15");
     private final JComboBox<String> cmbEstado = crearCombo(new String[]{"Enviado", "Pendiente", "Contactado", "Renovado"});
 
     public ModalAviso(Window owner, String polizaInicial, Consumer<MovimientoPago> onGuardar) {
         super(owner,
                 "Enviar Aviso",
                 "Registrar aviso de vencimiento",
-                "Tabla aviso_vencimiento (tipo_aviso, medio_envio, días y estado)",
+                "Tabla aviso_vencimiento (tipo_aviso, medio_envio y estado; los días se calculan)",
                 "send.svg",
                 540,
-                420);
+                380);
         this.onGuardar = onGuardar;
 
         agregarCampo(0, "Póliza / Cliente *", txtPoliza);
         agregarCampo(1, "Tipo de aviso *", cmbTipoAviso);
         agregarCampo(2, "Medio de envío *", cmbMedio);
-        agregarCampo(3, "Días restantes *", txtDias);
-        agregarCampo(4, "Estado", cmbEstado);
+        agregarCampo(3, "Estado", cmbEstado);
 
         if (polizaInicial != null && !polizaInicial.isBlank()) {
             txtPoliza.setText(polizaInicial);
@@ -47,15 +45,9 @@ public class ModalAviso extends ModalFormularioBase {
 
     @Override
     protected boolean validarYGuardar() {
-        limpiarErrores(txtPoliza, txtDias);
+        limpiarErrores(txtPoliza);
         if (estaVacio(txtPoliza)) {
             return mostrarError("Indica la póliza o cliente destinatario.", txtPoliza);
-        }
-        int dias;
-        try {
-            dias = Integer.parseInt(txtDias.getText().trim());
-        } catch (NumberFormatException ex) {
-            return mostrarError("Ingresa un número válido de días restantes.", txtDias);
         }
 
         String tipo = (String) cmbTipoAviso.getSelectedItem();
@@ -70,7 +62,7 @@ public class ModalAviso extends ModalFormularioBase {
                     (String) cmbMedio.getSelectedItem(),
                     "Generado hoy",
                     Formatos.formatearFechaCorta(LocalDate.now()),
-                    "Faltan " + dias + " días",
+                    "Días calculados al guardar",
                     "—",
                     (String) cmbEstado.getSelectedItem()
             ));
